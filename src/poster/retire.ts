@@ -228,7 +228,9 @@ function embedMatches(
   embed: { title?: string | null; url?: string | null },
   posting: RetirePostingRow
 ): boolean {
-  if (embed.url && embed.url === posting.url) return true;
+  if (embed.url && embed.url === posting.url) {
+    return !embed.title || embed.title === posting.title;
+  }
   const postingKey = canonicalAtsJobKey(posting.url);
   if (postingKey && embed.url && canonicalAtsJobKey(embed.url) === postingKey) {
     return !embed.title || embed.title === posting.title;
@@ -239,10 +241,12 @@ function embedMatches(
 async function deleteMatchesInChannel(
   client: Client,
   channel: TextChannel,
-  postings: RetirePostingRow[]
+  postings: RetirePostingRow[],
+  keepers: RetirePostingRow[] = []
 ): Promise<number> {
   let deleted = 0;
   let before: string | undefined;
+  const protectedKeepers = new Set<string>();
   for (let page = 0; page < 20; page++) {
     const batch = await channel.messages.fetch({ limit: 100, before });
     if (batch.size === 0) break;
@@ -251,6 +255,13 @@ async function deleteMatchesInChannel(
       const embed = message.embeds[0];
       if (!embed) continue;
       if (!postings.some((posting) => embedMatches(embed, posting))) continue;
+      const matchingKeeper = keepers.find(
+        (keeper) => !protectedKeepers.has(keeper.dedupHash) && embedMatches(embed, keeper)
+      );
+      if (matchingKeeper) {
+        protectedKeepers.add(matchingKeeper.dedupHash);
+        continue;
+      }
       await message.delete();
       deleted++;
       await new Promise((resolve) => setTimeout(resolve, 350));
@@ -265,13 +276,14 @@ async function deleteMatchesInChannel(
 async function deletePostingMessages(
   client: Client,
   channelIds: string[],
-  postings: RetirePostingRow[]
+  postings: RetirePostingRow[],
+  keepers: RetirePostingRow[] = []
 ): Promise<void> {
   for (const channelId of channelIds) {
     try {
       const fetched = await client.channels.fetch(channelId);
       if (!fetched?.isTextBased() || !("messages" in fetched)) continue;
-      const removed = await deleteMatchesInChannel(client, fetched as TextChannel, postings);
+      const removed = await deleteMatchesInChannel(client, fetched as TextChannel, postings, keepers);
       if (removed > 0) console.log(`Deleted ${removed} closed or duplicate job message(s) in ${channelId}`);
     } catch (err) {
       console.error(`Could not scan channel ${channelId}:`, (err as Error).message);
@@ -279,8 +291,16 @@ async function deletePostingMessages(
   }
 }
 
-async function removePostings(client: Client, drop: RetirePostingRow[], label: string): Promise<number> {
+async function removePostings(
+  client: Client,
+  drop: RetirePostingRow[],
+  label: string,
+  allPostings: RetirePostingRow[] = []
+): Promise<number> {
   if (drop.length === 0) return 0;
+
+  const dropHashes = new Set(drop.map((row) => row.dedupHash));
+  const keepers = allPostings.filter((row) => !dropHashes.has(row.dedupHash));
 
   const deliveries = await prisma.postingDelivery.findMany({
     where: { dedupHash: { in: drop.map((row) => row.dedupHash) } },
@@ -297,7 +317,7 @@ async function removePostings(client: Client, drop: RetirePostingRow[], label: s
       drop.flatMap((posting) => [...storedChannelIds(posting), ...(channelsByHash.get(posting.dedupHash) ?? [])])
     ),
   ];
-  await deletePostingMessages(client, channelIds, drop);
+  await deletePostingMessages(client, channelIds, drop, keepers);
 
   const hashes = drop.map((row) => row.dedupHash);
   await prisma.postingDelivery.deleteMany({ where: { dedupHash: { in: hashes } } });
@@ -326,7 +346,7 @@ export async function retireGreenhousePostings(
     },
   });
   const drop = greenhousePostingsToDrop(postings, liveBoards);
-  return removePostings(client, drop, "Greenhouse");
+  return removePostings(client, drop, "Greenhouse", postings);
 }
 
 /** Retire closed/duplicate postings for any ATS adapter or GitHub README list after a successful poll. */
@@ -356,5 +376,5 @@ export async function retireAdapterPostings(client: Client, adapter: SourceAdapt
     ? atsPostingsToDrop(adapter.name, postings, adapter.liveJobIdsByBoard!)
     : githubClosedPostingsToDrop(postings, adapter.closedUrls!);
 
-  return removePostings(client, drop, adapter.name);
+  return removePostings(client, drop, adapter.name, postings);
 }
