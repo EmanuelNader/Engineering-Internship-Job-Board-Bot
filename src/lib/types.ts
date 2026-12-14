@@ -62,6 +62,8 @@ export interface SourceAdapter {
   name: SourceName;
   pollIntervalSec: number;
   fetchNewPostings(): Promise<RawPosting[]>;
-  /** Job ids still on each Greenhouse board after the latest successful fetch. */
+  /** Job ids still on each ATS board after the latest successful full fetch. */
   liveJobIdsByBoard?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Apply URLs marked closed (e.g. 🔒/🚫) in GitHub README lists on the latest fetch. */
+  closedUrls?: ReadonlySet<string>;
 }

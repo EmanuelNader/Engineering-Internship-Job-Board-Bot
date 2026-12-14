@@ -11,7 +11,6 @@ function nockGreenhouseEmpty(except: string[] = []) {
     if (except.includes(company)) continue;
     nock("https://boards-api.greenhouse.io")
       .get(`/v1/boards/${company}/jobs`)
-      .query({ content: "Job" })
       .reply(200, EMPTY_BODY);
   }
 }
@@ -49,7 +48,6 @@ describe("Greenhouse Adapter", () => {
 
     nock("https://boards-api.greenhouse.io")
       .get("/v1/boards/spacex/jobs")
-      .query({ content: "Job" })
       .reply(200, fixture);
 
     const postings = await adapter.fetchNewPostings();
@@ -69,7 +67,6 @@ describe("Greenhouse Adapter", () => {
   it("handles empty response", async () => {
     nock("https://boards-api.greenhouse.io")
       .get("/v1/boards/spacex/jobs")
-      .query({ content: "Job" })
       .reply(200, { jobs: [], meta: { total: 0 } });
 
     const postings = await adapter.fetchNewPostings();
@@ -80,11 +77,9 @@ describe("Greenhouse Adapter", () => {
     nock.cleanAll();
     nock("https://boards-api.greenhouse.io")
       .get("/v1/boards/spacex/jobs")
-      .query({ content: "Job" })
       .reply(500);
     nock("https://boards-api.greenhouse.io")
       .get("/v1/boards/andurilindustries/jobs")
-      .query({ content: "Job" })
       .reply(200, {
         jobs: [
           {
@@ -110,7 +105,6 @@ describe("Greenhouse Adapter", () => {
   it("returns empty when one company fails and siblings are empty", async () => {
     nock("https://boards-api.greenhouse.io")
       .get("/v1/boards/spacex/jobs")
-      .query({ content: "Job" })
       .reply(500);
 
     const postings = await adapter.fetchNewPostings();
@@ -122,7 +116,6 @@ describe("Greenhouse Adapter", () => {
     for (const company of greenhouseCompanies) {
       nock("https://boards-api.greenhouse.io")
         .get(`/v1/boards/${company}/jobs`)
-        .query({ content: "Job" })
         .reply(500);
     }
 

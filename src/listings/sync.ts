@@ -7,7 +7,7 @@ import {
   type DeliveredPosting,
 } from "./render";
 
-const DEFAULT_DEBOUNCE_MS = 20_000;
+const DEFAULT_DEBOUNCE_MS = 900_000;
 const COMMIT_MESSAGE = "Update internship listings";
 
 export interface ListingsSyncConfig {
@@ -107,8 +107,7 @@ export function createListingsSync(config: ListingsSyncConfig): ListingsSync {
 
   return {
     schedule() {
-      if (!enabled || stopped) return;
-      if (timer) clearTimeout(timer);
+      if (!enabled || stopped || timer) return;
       timer = setTimeout(() => {
         timer = null;
         void flush();

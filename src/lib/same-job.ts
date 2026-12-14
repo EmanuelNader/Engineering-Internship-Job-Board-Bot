@@ -1,5 +1,5 @@
 import { prisma } from "@/db/client";
-import { atsLookupNeedles, greenhouseJobId } from "@/lib/normalize";
+import { atsLookupNeedles, canonicalAtsJobKey } from "@/lib/normalize";
 
 /** True when a different saved row is already this internship. */
 export async function sameJobAlreadyStored(
@@ -25,7 +25,7 @@ export async function sameJobAlreadyStored(
     },
     select: { url: true },
   });
-  const wanted = greenhouseJobId(url);
-  if (!wanted) return rows.length > 0;
-  return rows.some((row) => greenhouseJobId(row.url) === wanted);
+  const wantedKey = canonicalAtsJobKey(url);
+  if (!wantedKey) return rows.length > 0;
+  return rows.some((row) => canonicalAtsJobKey(row.url) === wantedKey);
 }

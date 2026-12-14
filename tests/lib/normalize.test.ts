@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { detectLevel, detectRoleFamily, detectRoleTitles, dedupHash, contentHash, canonicalizeTitleForHash, isUsLocation } from "@/lib/normalize";
+import { detectLevel, detectRoleFamily, detectRoleTitles, dedupHash, contentHash, titleCompanyHash, canonicalizeTitleForHash, isUsLocation } from "@/lib/normalize";
 
 describe("detectLevel", () => {
   describe("internship detection", () => {
@@ -481,6 +481,118 @@ describe("contentHash", () => {
     expect(
       contentHash("Intern", "Acme", "https://simplify.jobs/p/b887b47d")
     ).toBe(contentHash("SWE Intern", "Acme", "https://simplify.jobs/p/b887b47d?utm=1"));
+  });
+
+  it("collapses real-world title punctuation and word-order duplicates", () => {
+    // CodeRabbit
+    expect(titleCompanyHash("Software Engineer - Intern", "CodeRabbit")).toBe(
+      titleCompanyHash("Software Engineer Intern", "CodeRabbit")
+    );
+    // ASML
+    expect(titleCompanyHash("Internship - Software Engineer", "ASML")).toBe(
+      titleCompanyHash("Software Engineer Intern", "ASML")
+    );
+    // Contoro Robotics
+    expect(
+      titleCompanyHash("Robotics Software Engineer Intern - Autonomy - Automation", "Contoro Robotics")
+    ).toBe(
+      titleCompanyHash("Robotics Software Engineer Intern, Autonomy & Automation", "Contoro Robotics")
+    );
+    // Snowflake
+    expect(titleCompanyHash("Software Engineer Intern - AI / ML", "🔥 Snowflake")).toBe(
+      titleCompanyHash("Software Engineer Intern, AI/ML", "Snowflake")
+    );
+    // Lifeway
+    expect(titleCompanyHash("Software Engineer Intern - Full Stack - Back-End", "Lifeway")).toBe(
+      titleCompanyHash("Summer Internship - Software Engineer Full Stack - Back-End", "Lifeway")
+    );
+  });
+
+  it("collapses iCIMS, numeric Workday, SmartRecruiters, Oracle Cloud, and Rippling ATS URLs", () => {
+    // Lifeway iCIMS
+    expect(
+      contentHash(
+        "Software Engineer Intern - Full Stack - Back-End",
+        "Lifeway",
+        "https://hq-lifeway.icims.com/jobs/27217/job?mobile=true&utm_source=Simplify"
+      )
+    ).toBe(
+      contentHash(
+        "Summer Internship - Software Engineer Full Stack - Back-End",
+        "Lifeway",
+        "https://hq-lifeway.icims.com/jobs/27217/summer-internship/job"
+      )
+    );
+    // ViaSat iCIMS (icims=1 custom domain vs icims.com host)
+    expect(
+      contentHash(
+        "Embedded Software Engineer Intern",
+        "ViaSat",
+        "https://careers.viasat.com/jobs/10478?icims=1&lang=en-us&utm_source=Simplify"
+      )
+    ).toBe(
+      contentHash(
+        "Embedded Software Engineer Intern - Viasat Government",
+        "Viasat",
+        "https://careers-viasat.icims.com/jobs/10478/job"
+      )
+    );
+    // RTX / Raytheon numeric Workday requisition ID
+    expect(
+      contentHash(
+        "Embedded System Engineering Intern",
+        "Raytheon",
+        "https://globalhr.wd5.myworkdayjobs.com/en-US/rec_rtx_ext_gateway/job/US-CT/Embedded-System-Engineering-Intern_01890950"
+      )
+    ).toBe(
+      contentHash(
+        "Embedded System Engineering Intern",
+        "RTX",
+        "https://globalhr.wd5.myworkdayjobs.com/REC_RTX_Ext_Gateway/job/US-CT/Embedded-System-Engineering-Intern_01890950"
+      )
+    );
+    // SmartRecruiters
+    expect(
+      contentHash(
+        "Security Software Engineer Intern",
+        "ServiceNow",
+        "https://jobs.smartrecruiters.com/ServiceNow/744000162827365?utm_source=Simplify"
+      )
+    ).toBe(
+      contentHash(
+        "Security SWE Intern",
+        "ServiceNow",
+        "https://jobs.smartrecruiters.com/ServiceNow/744000162827365-security-intern"
+      )
+    );
+    // Oracle Cloud
+    expect(
+      contentHash(
+        "Software Engineer Intern",
+        "Honeywell Aerospace",
+        "https://icfcjb.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Aerospace/job/119718?utm_source=Simplify"
+      )
+    ).toBe(
+      contentHash(
+        "SWE Intern",
+        "Honeywell",
+        "https://icfcjb.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/119718"
+      )
+    );
+    // Rippling
+    expect(
+      contentHash(
+        "Software Engineer Intern - Platform Tooling",
+        "APEX Analytix",
+        "https://ats.rippling.com/apexanalytix-careers/jobs/0ab75bb7-08ee-403a-bbe5-3937bb948b19?utm_source=Simplify"
+      )
+    ).toBe(
+      contentHash(
+        "Platform Tooling Intern",
+        "APEX Analytix",
+        "https://ats.rippling.com/apexanalytix-careers/jobs/0ab75bb7-08ee-403a-bbe5-3937bb948b19"
+      )
+    );
   });
 });
 

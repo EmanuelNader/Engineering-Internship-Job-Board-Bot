@@ -26,11 +26,14 @@ function titleCaseSlug(slug: string): string {
 export function createAshbyAdapter(): SourceAdapter {
   const config = adapterConfigs.find((c) => c.name === "ashby");
   if (!config) throw new Error("Ashby config not found");
+  const liveJobIdsByBoard = new Map<string, Set<string>>();
 
   return {
     name: "ashby",
     pollIntervalSec: config.pollIntervalSec,
+    liveJobIdsByBoard,
     async fetchNewPostings(): Promise<RawPosting[]> {
+      liveJobIdsByBoard.clear();
       return collectFromTargets(
         "ashby",
         config.companies,
@@ -38,8 +41,10 @@ export function createAshbyAdapter(): SourceAdapter {
           const data = await fetchJson<AshbyResponse>(
             `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(company)}`
           );
-          return (data.jobs ?? [])
-            .filter((job) => job.isListed !== false && job.title && (job.jobUrl || job.applyUrl))
+          const listed = (data.jobs ?? []).filter((job) => job.isListed !== false);
+          liveJobIdsByBoard.set(company.toLowerCase(), new Set(listed.map((job) => String(job.id).toLowerCase())));
+          return listed
+            .filter((job) => job.title && (job.jobUrl || job.applyUrl))
             .map((job) => ({
               title: job.title,
               company: titleCaseSlug(company),

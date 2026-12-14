@@ -143,4 +143,40 @@ describe("parseInternshipListings", () => {
     const rows = parseInternshipListings(html);
     expect(rows[0].url).toBe("https://boards.greenhouse.io/figma/jobs/4491234008");
   });
+
+  it("formats multi-location cells with <br>, block tags, and <details> cleanly", () => {
+    const html = `
+<table>
+<thead><tr><th>Company</th><th>Role</th><th>Location</th><th>Application</th><th>Age</th></tr></thead>
+<tbody>
+<tr>
+<td>Amazon</td>
+<td>Front-End Engineer Intern</td>
+<td>Seattle, WA<br>Chicago, IL<br/>Bellevue, WA</td>
+<td><a href="https://amazon.jobs/en/jobs/1">Apply</a></td>
+<td>1d</td>
+</tr>
+<tr>
+<td>Snowflake</td>
+<td>Software Engineer Intern</td>
+<td><details><summary><strong>2 locations</strong></summary>Menlo Park, CA<br>Bellevue, WA</details></td>
+<td><a href="https://jobs.ashbyhq.com/snowflake/1">Apply</a></td>
+<td>2d</td>
+</tr>
+<tr>
+<td>Acuity</td>
+<td>Software Engineer Intern</td>
+<td><p>Remote in USA</p><p>Sheboygan, WI</p></td>
+<td><a href="https://example.com/acuity/1">Apply</a></td>
+<td>3d</td>
+</tr>
+</tbody>
+</table>
+`;
+    const rows = parseInternshipListings(html);
+    expect(rows).toHaveLength(3);
+    expect(rows[0].location).toBe("Seattle, WA, Chicago, IL, Bellevue, WA");
+    expect(rows[1].location).toBe("Menlo Park, CA, Bellevue, WA");
+    expect(rows[2].location).toBe("Remote in USA, Sheboygan, WI");
+  });
 });

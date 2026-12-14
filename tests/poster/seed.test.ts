@@ -46,11 +46,21 @@ describe("seedRecentPostings", () => {
       },
     ]);
 
-    const result = await seedRecentPostings(send, new Date("2026-09-14"), {
+    const liveSince = new Date("2026-09-14");
+    const result = await seedRecentPostings(send, liveSince, {
       guildId: "guild_1",
       families: ["chemical"],
     });
 
+    expect(mockFindManyPosting).toHaveBeenCalledWith({
+      where: {
+        kind: "job",
+        OR: [
+          { publishedAt: { gte: liveSince } },
+          { publishedAt: null, firstSeenAt: { gte: liveSince } },
+        ],
+      },
+    });
     expect(result).toEqual({ sent: 1, skipped: 0 });
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({ title: "Chemical Engineering Intern", company: "Motiva" }),

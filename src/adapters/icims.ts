@@ -60,18 +60,23 @@ export function createIcimsAdapter(): SourceAdapter {
   const config = adapterConfigs.find((c) => c.name === "icims");
   if (!config) throw new Error("iCIMS config not found");
   const boards = config.icimsBoards ?? [];
+  const liveJobIdsByBoard = new Map<string, Set<string>>();
 
   return {
     name: "icims",
     pollIntervalSec: config.pollIntervalSec,
+    liveJobIdsByBoard,
     async fetchNewPostings(): Promise<RawPosting[]> {
+      liveJobIdsByBoard.clear();
       return collectFromTargets(
         "icims",
         boards,
         async (board) => {
           const byId = new Map<string, RawPosting>();
+          let truncated = false;
 
           for (const searchText of SEARCHES) {
+            const seenInSearch = new Set<string>();
             for (let page = 0; page < MAX_PAGES; page++) {
               const url =
                 `https://${board.host}/jobs/search?ss=1&searchKeyword=${encodeURIComponent(searchText)}` +
@@ -79,17 +84,25 @@ export function createIcimsAdapter(): SourceAdapter {
               const html = await fetchHtml(url);
               const parsed = parseIcimsSearchHtml(html, board.name, board.host);
               if (parsed.length === 0) break;
-              let added = 0;
+              let addedToSearch = 0;
               for (const posting of parsed) {
-                if (posting.externalId && !byId.has(posting.externalId)) {
+                if (!posting.externalId) continue;
+                if (!seenInSearch.has(posting.externalId)) {
+                  seenInSearch.add(posting.externalId);
+                  addedToSearch++;
+                }
+                if (!byId.has(posting.externalId)) {
                   byId.set(posting.externalId, posting);
-                  added++;
                 }
               }
-              if (added === 0) break;
+              if (addedToSearch === 0) break;
+              if (page === MAX_PAGES - 1) truncated = true;
             }
           }
 
+          if (!truncated) {
+            liveJobIdsByBoard.set(board.name, new Set(byId.keys()));
+          }
           return [...byId.values()];
         },
         (board) => board.name

@@ -3,7 +3,7 @@ import { validateEnv } from "@/config/env";
 import { Client, GatewayIntentBits, Events, Partials } from "discord.js";
 import { SourcesManager } from "@/scheduler/index";
 import { getAllAdapters } from "@/adapters/index";
-import { prisma } from "@/db/client";
+import { prisma, initSqlitePragmas } from "@/db/client";
 import { runBackfill } from "@/scheduler/backfill";
 import { deployCommands } from "@/commands/deploy";
 import { handleInteraction, handleAutocomplete } from "@/commands/index";
@@ -13,7 +13,7 @@ import { createListingsSync, installListingsSync } from "@/listings/sync";
 import { rememberPostedJobs } from "@/poster/claim";
 import { adoptLegacyGuildData } from "@/poster/adopt";
 import { registerPostingStart } from "@/posting-runtime";
-import { retireGreenhousePostings } from "@/poster/retire";
+import { retireAdapterPostings } from "@/poster/retire";
 import { handleOnboardComponent } from "@/commands/onboard-picker";
 
 const env = validateEnv();
@@ -21,6 +21,7 @@ const listingsSync = createListingsSync({
   token: env.GITHUB_TOKEN,
   repo: env.LISTINGS_REPO,
   branch: env.LISTINGS_BRANCH,
+  debounceMs: env.LISTINGS_SYNC_DEBOUNCE_SEC * 1000,
 });
 installListingsSync(listingsSync);
 
@@ -77,8 +78,7 @@ async function startPosting() {
       (source, error) => console.error(`[${source}] ${error.message}`),
       liveSince,
       async (adapter) => {
-        if (adapter.name !== "greenhouse") return;
-        const removed = await retireGreenhousePostings(client, adapter.liveJobIdsByBoard);
+        const removed = await retireAdapterPostings(client, adapter);
         if (removed > 0) listingsSync.schedule();
       }
     );
@@ -171,7 +171,12 @@ client.on(Events.MessageReactionRemove, (reaction, user) => {
   void handleOnboardReaction(reaction, user, false);
 });
 
-void Promise.resolve(client.login(env.DISCORD_TOKEN)).catch((err) => {
-  console.error("Login failed:", err);
-  process.exit(1);
-});
+void initSqlitePragmas()
+  .catch((err) => {
+    console.warn("Could not apply SQLite pragmas:", (err as Error).message);
+  })
+  .then(() => client.login(env.DISCORD_TOKEN))
+  .catch((err) => {
+    console.error("Login failed:", err);
+    process.exit(1);
+  });

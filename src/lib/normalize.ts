@@ -229,7 +229,7 @@ export function canonicalizeCompanyForHash(company: string): string {
   return s.replace(/\s+/g, " ").trim();
 }
 
-/** Strip term/year wrappers so list titles match ATS titles. */
+/** Strip term/year wrappers, punctuation, and word-order variants so list titles match ATS titles. */
 export function canonicalizeTitleForHash(title: string): string {
   let s = stripEmoji(normalizeForHash(title));
   const yearSeason = String.raw`20\d{2}\s+(summer|winter|fall|autumn|spring)`;
@@ -240,14 +240,33 @@ export function canonicalizeTitleForHash(title: string): string {
   s = s.replace(new RegExp(String.raw`[,.\-–—]\s*${SEASON_YEAR}\s*$`, "i"), " ");
   s = s.replace(new RegExp(String.raw`\s+${SEASON_YEAR}\s*$`, "i"), " ");
   s = s.replace(new RegExp(String.raw`\s+${SEASON_YEAR}\s+`, "gi"), " ");
+  // Strip standalone leading season when paired with intern/co-op (e.g. "Summer Internship - ...")
+  s = s.replace(/^(summer|winter|fall|autumn|spring)\s+(?=(?:intern(?:ship)?|co[\s-]?op)\b)/i, "");
   s = s.replace(/\bswe\b/g, "software engineer");
-  s = s.replace(/\bsoftware engineering intern(?:ship)?\b/g, "software engineer intern");
+  s = s.replace(/\bsoftware engineering\b/g, "software engineer");
   s = s.replace(/\binternship\b/g, "intern");
   s = s.replace(/\bfront[\s-]?end\b/g, "frontend");
   s = s.replace(/\bback[\s-]?end\b/g, "backend");
   s = s.replace(/\bfull[\s-]?stack\b/g, "fullstack");
   s = s.replace(/\bco[\s-]?op\b/g, "coop");
-  return s.replace(/\s+/g, " ").trim();
+  s = s.replace(/\bai\s*[/&]\s*ml\b/g, "aiml");
+  // Remove punctuation/separators and filler conjunctions
+  s = s.replace(/[-–—,/&|():•·]+/g, " ");
+  s = s.replace(/\band\b/g, " ");
+  const tokens = s.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  // Normalize position of level token ("intern" / "coop") to the end so
+  // "Internship - Software Engineer" and "Software Engineer Intern, Test Automation"
+  // match "Software Engineer, Test Automation Internship".
+  const levelTokens: string[] = [];
+  const rest: string[] = [];
+  for (const token of tokens) {
+    if (token === "intern" || token === "coop") {
+      if (!levelTokens.includes(token)) levelTokens.push(token);
+    } else {
+      rest.push(token);
+    }
+  }
+  return [...rest, ...levelTokens].join(" ");
 }
 
 /** Greenhouse job id from a board path or a `gh_jid` apply link. */
@@ -260,6 +279,46 @@ export function greenhouseJobId(url: string | null | undefined): string | null {
   return null;
 }
 
+function icimsCompanyStem(hostname: string): string {
+  const lower = hostname.toLowerCase();
+  const icims = lower.match(/^([^.]+)\.icims\.com$/);
+  const raw = icims
+    ? icims[1].replace(/^(?:us)?(?:careers|jobs|hq|recruiting|talent)[-_]?/i, "")
+    : lower.replace(/^(?:www\.|careers\.|jobs\.)/i, "").split(".")[0] ?? lower;
+  return raw.replace(/[^a-z0-9]/g, "") || lower;
+}
+
+export function icimsJobKey(url: string | null | undefined): { stem: string; id: string } | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    const isIcimsHost = /\.icims\.com$/i.test(parsed.hostname);
+    const isIcimsQuery = /[?&]icims=1(?:&|$)/i.test(parsed.search);
+    if (!isIcimsHost && !isIcimsQuery) return null;
+    const match = parsed.pathname.match(/\/jobs\/(\d+)(?:\/|$)/i);
+    if (!match) return null;
+    return { stem: icimsCompanyStem(parsed.hostname), id: match[1] };
+  } catch {
+    return null;
+  }
+}
+
+function workdayJobKey(url: string | null | undefined): { tenant: string; id: string; rawId: string } | null {
+  if (!url) return null;
+  const host = url.match(/([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com\//i);
+  if (!host) return null;
+  const tenant = host[1].toLowerCase();
+  const prefixed = url.match(/myworkdayjobs\.com\/[^?#]*?(?:_|\/)((?:JR|REQ|R|J)[-_]?\d[\d-]{2,})(?:[/?#]|$)/i);
+  if (prefixed) {
+    return { tenant, id: prefixed[1].toLowerCase().replace(/[_-]/g, ""), rawId: prefixed[1] };
+  }
+  const numeric = url.match(/myworkdayjobs\.com\/[^?#]*?_(\d[\d-]{4,})(?:[/?#]|$)/i);
+  if (numeric) {
+    return { tenant, id: numeric[1].toLowerCase(), rawId: numeric[1] };
+  }
+  return null;
+}
+
 export function canonicalAtsJobKey(url: string | null | undefined): string | null {
   if (!url) return null;
   const greenhouseId = greenhouseJobId(url);
@@ -268,8 +327,18 @@ export function canonicalAtsJobKey(url: string | null | undefined): string | nul
   if (lever) return `lever:${lever[1].toLowerCase()}:${lever[2].toLowerCase()}`;
   const ashby = url.match(/ashbyhq\.com\/([^/?#]+)\/([0-9a-f-]{8,})/i);
   if (ashby) return `ashby:${ashby[1].toLowerCase()}:${ashby[2].toLowerCase()}`;
-  const workday = url.match(/myworkdayjobs\.com\/[^?#]*?(?:_|\/)((?:JR|R)[-_]?\d{3,})/i);
-  if (workday) return `workday:${workday[1].toLowerCase().replace(/_/g, "")}`;
+  const workday = workdayJobKey(url);
+  if (workday) return `workday:${workday.tenant}:${workday.id}`;
+  const icims = icimsJobKey(url);
+  if (icims) return `icims:${icims.stem}:${icims.id}`;
+  const smartRecruiters = url.match(/jobs\.smartrecruiters\.com\/([^/?#]+)\/(\d{6,})/i);
+  if (smartRecruiters) {
+    return `smartrecruiters:${smartRecruiters[1].toLowerCase()}:${smartRecruiters[2]}`;
+  }
+  const oracle = url.match(/([a-z0-9-]+)\.fa\.ocs\.oraclecloud\.com\/[^?#]*\/job\/(\d+)/i);
+  if (oracle) return `oraclecloud:${oracle[1].toLowerCase()}:${oracle[2]}`;
+  const rippling = url.match(/ats\.rippling\.com\/([^/?#]+)\/jobs\/([0-9a-f-]{8,})/i);
+  if (rippling) return `rippling:${rippling[1].toLowerCase()}:${rippling[2].toLowerCase()}`;
   const simplify = url.match(/simplify\.jobs\/p\/([0-9a-f-]{8,})/i);
   if (simplify) return `simplify:${simplify[1].toLowerCase()}`;
   return null;
@@ -293,8 +362,16 @@ export function atsUrlNeedle(url: string | null | undefined): string | null {
   if (lever) return `/${lever[1]}/${lever[2]}`;
   const ashby = url.match(/ashbyhq\.com\/([^/?#]+)\/([0-9a-f-]{8,})/i);
   if (ashby) return `/${ashby[1]}/${ashby[2]}`;
-  const workday = url.match(/myworkdayjobs\.com\/[^?#]*?(?:_|\/)((?:JR|R)[-_]?\d{3,})/i);
-  if (workday) return workday[1];
+  const workday = workdayJobKey(url);
+  if (workday) return workday.rawId;
+  const icims = icimsJobKey(url);
+  if (icims) return `/jobs/${icims.id}`;
+  const smartRecruiters = url.match(/jobs\.smartrecruiters\.com\/([^/?#]+)\/(\d{6,})/i);
+  if (smartRecruiters) return smartRecruiters[2];
+  const oracle = url.match(/([a-z0-9-]+)\.fa\.ocs\.oraclecloud\.com\/[^?#]*\/job\/(\d+)/i);
+  if (oracle) return `/job/${oracle[2]}`;
+  const rippling = url.match(/ats\.rippling\.com\/([^/?#]+)\/jobs\/([0-9a-f-]{8,})/i);
+  if (rippling) return `/${rippling[1]}/jobs/${rippling[2]}`;
   const simplify = url.match(/simplify\.jobs\/p\/([0-9a-f-]{8,})/i);
   if (simplify) return `/p/${simplify[1]}`;
   return null;

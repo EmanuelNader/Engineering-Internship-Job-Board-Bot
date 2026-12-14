@@ -68,7 +68,15 @@ export async function seedRecentPostings(
   if (mapped.length === 0) return { sent: 0, skipped: 0 };
   const mappedIds = mapped.map((row) => row.channelId);
 
-  const rows = await prisma.posting.findMany({ where: { kind: "job" } });
+  const rows = await prisma.posting.findMany({
+    where: {
+      kind: "job",
+      OR: [
+        { publishedAt: { gte: liveSince } },
+        { publishedAt: null, firstSeenAt: { gte: liveSince } },
+      ],
+    },
+  });
   const delivered = await prisma.postingDelivery.findMany({
     where: { guildId: options.guildId, channelId: { in: mappedIds } },
     select: { dedupHash: true, channelId: true },

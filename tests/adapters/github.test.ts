@@ -121,6 +121,27 @@ describe("GitHub Adapter", () => {
     expect(postings[0].url).toBe("https://example.com/jobs/vertiv");
   });
 
+  it("resolves shortlink redirectors like go.vansh.nyc to canonical ATS URLs", async () => {
+    nockContents(
+      "vanshb03/Summer2027-Internships",
+      `| Company | Role | Location | Application/Link | Date Posted |
+| --- | --- | --- | --- | --- |
+| CodeRabbit | Software Engineer Intern | San Francisco, CA | <a href="https://go.vansh.nyc/1JE?s=y">Apply</a> | 1d |
+`
+    );
+    nockEmptyTargets(["vanshb03/Summer2027-Internships"]);
+    nock("https://go.vansh.nyc")
+      .head("/1JE?s=y")
+      .reply(302, "", { Location: "https://jobs.ashbyhq.com/coderabbit/c30ab34a-98f3-4c41-b4ba-179bdbab32c9" });
+    nock("https://jobs.ashbyhq.com")
+      .head("/coderabbit/c30ab34a-98f3-4c41-b4ba-179bdbab32c9")
+      .reply(200);
+
+    const postings = await adapter.fetchNewPostings();
+    expect(postings).toHaveLength(1);
+    expect(postings[0].url).toBe("https://jobs.ashbyhq.com/coderabbit/c30ab34a-98f3-4c41-b4ba-179bdbab32c9");
+  });
+
   it("isolates a single repo failure", async () => {
     const { owner, repo, path } = parseTarget("SimplifyJobs/Summer2027-Internships");
     nock("https://api.github.com")

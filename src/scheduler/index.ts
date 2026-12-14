@@ -6,8 +6,17 @@ import { filterEnabledRoleFamilies } from "@/config/roles.config";
 import { isFreshForDiscord, sortNewestFirst, startOfUtcDay } from "@/lib/freshness";
 import { resolveAtsPublishedAt } from "@/lib/ats-published-at";
 
+export function trimRawMetadata(raw?: Record<string, unknown>): string | null {
+  if (!raw) return null;
+  const slim: Record<string, string> = {};
+  if (typeof raw.postedOn === "string" && raw.postedOn.trim()) slim.postedOn = raw.postedOn;
+  if (typeof raw.postedDate === "string" && raw.postedDate.trim()) slim.postedDate = raw.postedDate;
+  return Object.keys(slim).length > 0 ? JSON.stringify(slim) : null;
+}
+
 export class SourcesManager {
-  private intervals: Map<string, NodeJS.Timeout> = new Map();
+  private timers: Map<string, NodeJS.Timeout> = new Map();
+  private inFlight: Set<string> = new Set();
   private running = false;
 
   constructor(
@@ -23,17 +32,32 @@ export class SourcesManager {
     this.running = true;
 
     for (const adapter of this.adapters) {
-      const run = () => this.runAdapter(adapter);
-      run();
-      const interval = setInterval(run, adapter.pollIntervalSec * 1000);
-      this.intervals.set(adapter.name, interval);
+      const scheduleNext = () => {
+        if (!this.running) return;
+        const timer = setTimeout(() => {
+          this.timers.delete(adapter.name);
+          void run();
+        }, adapter.pollIntervalSec * 1000);
+        this.timers.set(adapter.name, timer);
+      };
+
+      const run = async () => {
+        if (!this.running || this.inFlight.has(adapter.name)) return;
+        try {
+          await this.runAdapter(adapter);
+        } finally {
+          scheduleNext();
+        }
+      };
+
+      void run();
     }
   }
 
   stop(): void {
-    for (const interval of this.intervals.values()) clearInterval(interval);
-    this.intervals.clear();
     this.running = false;
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
   }
 
   async runOnce(sourceName: string): Promise<void> {
@@ -43,6 +67,8 @@ export class SourcesManager {
   }
 
   private async runAdapter(adapter: SourceAdapter): Promise<void> {
+    if (this.inFlight.has(adapter.name)) return;
+    this.inFlight.add(adapter.name);
     let ingested = 0;
     let droppedNonIntern = 0;
     let droppedUnclassified = 0;
@@ -100,7 +126,7 @@ export class SourcesManager {
             roleTitles: JSON.stringify(roleTitles),
             url: raw.url,
             publishedAt,
-            raw: raw.raw ? JSON.stringify(raw.raw) : null,
+            raw: trimRawMetadata(raw.raw),
             postedAt: fresh ? null : new Date(),
             titleKey,
           },
@@ -135,35 +161,39 @@ export class SourcesManager {
       lastError = (err as Error).message;
       this.onError(adapter.name, err as Error);
     } finally {
-      await prisma.source.upsert({
-        where: { name: adapter.name },
-        create: {
-          name: adapter.name,
-          lastRunAt: new Date(),
-          ingestedCount: ingested,
-          droppedNonIntern,
-          droppedUnclassified,
-          droppedNonUS,
-          droppedDuplicate,
-          lastError,
-          pollIntervalSec: adapter.pollIntervalSec,
-        },
-        update: {
-          lastRunAt: new Date(),
-          ingestedCount: { increment: ingested },
-          droppedNonIntern: { increment: droppedNonIntern },
-          droppedUnclassified: { increment: droppedUnclassified },
-          droppedNonUS: { increment: droppedNonUS },
-          droppedDuplicate: { increment: droppedDuplicate },
-          lastError,
-        },
-      });
-      if (!lastError && this.afterAdapter) {
-        try {
-          await this.afterAdapter(adapter);
-        } catch (err) {
-          console.error(`[${adapter.name}] cleanup failed:`, (err as Error).message);
+      try {
+        await prisma.source.upsert({
+          where: { name: adapter.name },
+          create: {
+            name: adapter.name,
+            lastRunAt: new Date(),
+            ingestedCount: ingested,
+            droppedNonIntern,
+            droppedUnclassified,
+            droppedNonUS,
+            droppedDuplicate,
+            lastError,
+            pollIntervalSec: adapter.pollIntervalSec,
+          },
+          update: {
+            lastRunAt: new Date(),
+            ingestedCount: { increment: ingested },
+            droppedNonIntern: { increment: droppedNonIntern },
+            droppedUnclassified: { increment: droppedUnclassified },
+            droppedNonUS: { increment: droppedNonUS },
+            droppedDuplicate: { increment: droppedDuplicate },
+            lastError,
+          },
+        });
+        if (!lastError && this.afterAdapter) {
+          try {
+            await this.afterAdapter(adapter);
+          } catch (err) {
+            console.error(`[${adapter.name}] cleanup failed:`, (err as Error).message);
+          }
         }
+      } finally {
+        this.inFlight.delete(adapter.name);
       }
     }
   }

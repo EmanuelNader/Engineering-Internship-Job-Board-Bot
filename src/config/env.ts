@@ -12,6 +12,8 @@ export interface AppEnv {
   LISTINGS_REPO?: string;
   /** Branch those listing files are committed to. */
   LISTINGS_BRANCH: string;
+  /** Debounce interval (seconds) before committing updated internship listings to GitHub. */
+  LISTINGS_SYNC_DEBOUNCE_SEC: number;
   NODE_ENV: string;
 }
 
@@ -51,6 +53,12 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): AppEnv {
     throw new Error("LISTINGS_BRANCH must be a branch name");
   }
 
+  const debounceRaw = env.LISTINGS_SYNC_DEBOUNCE_SEC;
+  const listingsSyncDebounceSec = debounceRaw ? Number(debounceRaw) : 900;
+  if (!Number.isFinite(listingsSyncDebounceSec) || listingsSyncDebounceSec < 1) {
+    throw new Error("LISTINGS_SYNC_DEBOUNCE_SEC must be a positive number");
+  }
+
   return {
     DISCORD_TOKEN: env.DISCORD_TOKEN!,
     DATABASE_URL: env.DATABASE_URL!,
@@ -61,6 +69,7 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): AppEnv {
     INITIAL_LOOKBACK_DAYS: lookbackDays,
     LISTINGS_REPO: listingsRepo,
     LISTINGS_BRANCH: listingsBranch,
+    LISTINGS_SYNC_DEBOUNCE_SEC: listingsSyncDebounceSec,
     NODE_ENV: env.NODE_ENV ?? "development",
   };
 }

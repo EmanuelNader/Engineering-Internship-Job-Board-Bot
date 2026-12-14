@@ -21,11 +21,14 @@ function titleCaseSlug(slug: string): string {
 export function createLeverAdapter(): SourceAdapter {
   const config = adapterConfigs.find((c) => c.name === "lever");
   if (!config) throw new Error("Lever config not found");
+  const liveJobIdsByBoard = new Map<string, Set<string>>();
 
   return {
     name: "lever",
     pollIntervalSec: config.pollIntervalSec,
+    liveJobIdsByBoard,
     async fetchNewPostings(): Promise<RawPosting[]> {
+      liveJobIdsByBoard.clear();
       return collectFromTargets(
         "lever",
         config.companies,
@@ -34,6 +37,7 @@ export function createLeverAdapter(): SourceAdapter {
             `https://api.lever.co/v0/postings/${company}?mode=json`
           );
           const jobs = Array.isArray(data) ? data : data.postings ?? [];
+          liveJobIdsByBoard.set(company.toLowerCase(), new Set(jobs.map((job) => String(job.id).toLowerCase())));
           return jobs.map((job) => ({
             title: job.text,
             company: titleCaseSlug(company),
