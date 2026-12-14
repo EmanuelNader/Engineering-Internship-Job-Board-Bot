@@ -1,6 +1,12 @@
 import type { Client, TextChannel } from "discord.js";
 import { prisma } from "@/db/client";
-import { canonicalizeCompanyForHash, greenhouseJobId } from "@/lib/normalize";
+import {
+  canonicalAtsJobKey,
+  canonicalizeCompanyForHash,
+  greenhouseJobId,
+  icimsJobKey,
+} from "@/lib/normalize";
+import type { SourceAdapter, SourceName } from "@/lib/types";
 
 export interface GreenhousePostingRow {
   dedupHash: string;
@@ -8,9 +14,12 @@ export interface GreenhousePostingRow {
   company: string;
   url: string;
   sourceName: string;
+  externalId?: string;
   firstSeenAt: Date;
   channelIds: string | null;
 }
+
+export type RetirePostingRow = GreenhousePostingRow;
 
 export function greenhouseBoardFor(company: string, url: string, boards: Iterable<string>): string | null {
   const boardList = [...boards];
@@ -29,10 +38,11 @@ export function greenhouseBoardFor(company: string, url: string, boards: Iterabl
 }
 
 export function chooseGreenhouseKeeper<T extends { sourceName: string; title: string; firstSeenAt: Date }>(
-  rows: T[]
+  rows: T[],
+  preferredSource: SourceName = "greenhouse"
 ): T {
   return [...rows].sort((a, b) => {
-    const source = Number(a.sourceName !== "greenhouse") - Number(b.sourceName !== "greenhouse");
+    const source = Number(a.sourceName !== preferredSource) - Number(b.sourceName !== preferredSource);
     if (source !== 0) return source;
     if (a.title.length !== b.title.length) return b.title.length - a.title.length;
     return a.firstSeenAt.getTime() - b.firstSeenAt.getTime();
@@ -61,7 +71,7 @@ export function greenhousePostingsToDrop(
   }
   for (const group of openById.values()) {
     if (group.length < 2) continue;
-    const keep = chooseGreenhouseKeeper(group);
+    const keep = chooseGreenhouseKeeper(group, "greenhouse");
     for (const row of group) {
       if (row.dedupHash !== keep.dedupHash) drop.push(row);
     }
@@ -69,7 +79,131 @@ export function greenhousePostingsToDrop(
   return drop;
 }
 
-function storedChannelIds(posting: GreenhousePostingRow): string[] {
+function findMatchingBoard(company: string, slugFromUrl: string | null, boards: Iterable<string>): string | null {
+  const boardList = [...boards];
+  if (slugFromUrl) {
+    const lower = slugFromUrl.toLowerCase();
+    const exact = boardList.find((b) => b.toLowerCase() === lower);
+    if (exact) return exact;
+  }
+  const companyKey = canonicalizeCompanyForHash(company);
+  return (
+    boardList.find(
+      (board) => board.toLowerCase() === companyKey || canonicalizeCompanyForHash(board) === companyKey
+    ) ?? null
+  );
+}
+
+/** Closed jobs (and extra copies of an open job) for Ashby, Lever, Workday, iCIMS, or Greenhouse. */
+export function atsPostingsToDrop(
+  sourceName: SourceName,
+  postings: RetirePostingRow[],
+  liveBoards: ReadonlyMap<string, ReadonlySet<string>>
+): RetirePostingRow[] {
+  if (liveBoards.size === 0) return [];
+  if (sourceName === "greenhouse") {
+    return greenhousePostingsToDrop(postings, liveBoards);
+  }
+
+  const drop: RetirePostingRow[] = [];
+  const openByKey = new Map<string, RetirePostingRow[]>();
+
+  for (const posting of postings) {
+    if (sourceName === "ashby") {
+      const match = posting.url.match(/ashbyhq\.com\/([^/?#]+)\/([0-9a-f-]{8,})/i);
+      const slug = match ? match[1].toLowerCase() : null;
+      const id = match
+        ? match[2].toLowerCase()
+        : posting.sourceName === "ashby" && posting.externalId
+          ? posting.externalId.toLowerCase()
+          : null;
+      if (!id) continue;
+      const board = findMatchingBoard(posting.company, slug, liveBoards.keys());
+      const live = board ? liveBoards.get(board) : undefined;
+      if (live && live.size > 0 && !live.has(id)) {
+        drop.push(posting);
+        continue;
+      }
+      if (board) {
+        const key = `${board}:${id}`;
+        const group = openByKey.get(key) ?? [];
+        group.push(posting);
+        openByKey.set(key, group);
+      }
+    } else if (sourceName === "lever") {
+      const match = posting.url.match(/lever\.co\/([^/?#]+)\/([0-9a-f-]{8,})/i);
+      const slug = match ? match[1].toLowerCase() : null;
+      const id = match
+        ? match[2].toLowerCase()
+        : posting.sourceName === "lever" && posting.externalId
+          ? posting.externalId.toLowerCase()
+          : null;
+      if (!id) continue;
+      const board = findMatchingBoard(posting.company, slug, liveBoards.keys());
+      const live = board ? liveBoards.get(board) : undefined;
+      if (live && live.size > 0 && !live.has(id)) {
+        drop.push(posting);
+        continue;
+      }
+      if (board) {
+        const key = `${board}:${id}`;
+        const group = openByKey.get(key) ?? [];
+        group.push(posting);
+        openByKey.set(key, group);
+      }
+    } else if (sourceName === "workday") {
+      if (posting.sourceName !== "workday" && !/myworkdayjobs\.com\//i.test(posting.url)) continue;
+      const board = findMatchingBoard(posting.company, null, liveBoards.keys());
+      const live = board ? liveBoards.get(board) : undefined;
+      if (!live || live.size === 0) continue;
+      const atsKey = canonicalAtsJobKey(posting.url);
+      const extId = posting.externalId;
+      const isLive = Boolean((extId && live.has(extId)) || (atsKey && live.has(atsKey)));
+      if (!isLive) {
+        drop.push(posting);
+      }
+    } else if (sourceName === "icims") {
+      const parsed = icimsJobKey(posting.url);
+      const id = parsed?.id ?? (posting.sourceName === "icims" ? posting.externalId : undefined);
+      if (!id) continue;
+      const board = findMatchingBoard(posting.company, null, liveBoards.keys());
+      const live = board ? liveBoards.get(board) : undefined;
+      if (live && live.size > 0 && !live.has(id)) {
+        drop.push(posting);
+      }
+    }
+  }
+
+  for (const group of openByKey.values()) {
+    if (group.length < 2) continue;
+    const keep = chooseGreenhouseKeeper(group, sourceName);
+    for (const row of group) {
+      if (row.dedupHash !== keep.dedupHash) drop.push(row);
+    }
+  }
+
+  return drop;
+}
+
+/** GitHub README postings whose URL (or canonical ATS key) was marked closed (🔒/🚫). */
+export function githubClosedPostingsToDrop(
+  postings: RetirePostingRow[],
+  closedUrls: ReadonlySet<string>
+): RetirePostingRow[] {
+  if (closedUrls.size === 0) return [];
+  const closedKeys = new Set<string>();
+  for (const url of closedUrls) {
+    const key = canonicalAtsJobKey(url);
+    if (key) closedKeys.add(key);
+  }
+  return postings.filter((posting) => {
+    if (closedUrls.has(posting.url)) return true;
+    const key = canonicalAtsJobKey(posting.url);
+    return Boolean(key && closedKeys.has(key));
+  });
+}
+
+function storedChannelIds(posting: RetirePostingRow): string[] {
   try {
     const value = posting.channelIds ? (JSON.parse(posting.channelIds) as unknown) : [];
     return Array.isArray(value) ? value.map(String) : [];
@@ -80,17 +214,20 @@ function storedChannelIds(posting: GreenhousePostingRow): string[] {
 
 function embedMatches(
   embed: { title?: string | null; url?: string | null },
-  posting: GreenhousePostingRow
+  posting: RetirePostingRow
 ): boolean {
   if (embed.url && embed.url === posting.url) return true;
-  const id = greenhouseJobId(posting.url);
-  return Boolean(embed.title && embed.title === posting.title && id && greenhouseJobId(embed.url) === id);
+  const postingKey = canonicalAtsJobKey(posting.url);
+  if (postingKey && embed.url && canonicalAtsJobKey(embed.url) === postingKey) {
+    return !embed.title || embed.title === posting.title;
+  }
+  return false;
 }
 
 async function deleteMatchesInChannel(
   client: Client,
   channel: TextChannel,
-  postings: GreenhousePostingRow[]
+  postings: RetirePostingRow[]
 ): Promise<number> {
   let deleted = 0;
   let before: string | undefined;
@@ -116,7 +253,7 @@ async function deleteMatchesInChannel(
 async function deletePostingMessages(
   client: Client,
   channelIds: string[],
-  postings: GreenhousePostingRow[]
+  postings: RetirePostingRow[]
 ): Promise<void> {
   for (const channelId of channelIds) {
     try {
@@ -128,6 +265,34 @@ async function deletePostingMessages(
       console.error(`Could not scan channel ${channelId}:`, (err as Error).message);
     }
   }
+}
+
+async function removePostings(client: Client, drop: RetirePostingRow[], label: string): Promise<number> {
+  if (drop.length === 0) return 0;
+
+  const deliveries = await prisma.postingDelivery.findMany({
+    where: { dedupHash: { in: drop.map((row) => row.dedupHash) } },
+    select: { dedupHash: true, channelId: true },
+  });
+  const channelsByHash = new Map<string, string[]>();
+  for (const delivery of deliveries) {
+    const list = channelsByHash.get(delivery.dedupHash) ?? [];
+    list.push(delivery.channelId);
+    channelsByHash.set(delivery.dedupHash, list);
+  }
+  const channelIds = [
+    ...new Set(
+      drop.flatMap((posting) => [...storedChannelIds(posting), ...(channelsByHash.get(posting.dedupHash) ?? [])])
+    ),
+  ];
+  await deletePostingMessages(client, channelIds, drop);
+
+  const hashes = drop.map((row) => row.dedupHash);
+  await prisma.postingDelivery.deleteMany({ where: { dedupHash: { in: hashes } } });
+  await prisma.postingClaim.deleteMany({ where: { dedupHash: { in: hashes } } });
+  await prisma.posting.deleteMany({ where: { dedupHash: { in: hashes } } });
+  console.log(`Removed ${drop.length} closed or duplicate ${label} posting${drop.length === 1 ? "" : "s"}`);
+  return drop.length;
 }
 
 /** Drop Greenhouse jobs that left the board, and extra copies of one requisition. */
@@ -143,32 +308,41 @@ export async function retireGreenhousePostings(
       company: true,
       url: true,
       sourceName: true,
+      externalId: true,
       firstSeenAt: true,
       channelIds: true,
     },
   });
   const drop = greenhousePostingsToDrop(postings, liveBoards);
-  if (drop.length === 0) return 0;
+  return removePostings(client, drop, "Greenhouse");
+}
 
-  const deliveries = await prisma.postingDelivery.findMany({
-    where: { dedupHash: { in: drop.map((row) => row.dedupHash) } },
-    select: { dedupHash: true, channelId: true },
-  });
-  const channelsByHash = new Map<string, string[]>();
-  for (const delivery of deliveries) {
-    const list = channelsByHash.get(delivery.dedupHash) ?? [];
-    list.push(delivery.channelId);
-    channelsByHash.set(delivery.dedupHash, list);
+/** Retire closed/duplicate postings for any ATS adapter or GitHub README list after a successful poll. */
+export async function retireAdapterPostings(client: Client, adapter: SourceAdapter): Promise<number> {
+  if (adapter.name === "greenhouse") {
+    return retireGreenhousePostings(client, adapter.liveJobIdsByBoard);
   }
-  const channelIds = [
-    ...new Set(drop.flatMap((posting) => [...storedChannelIds(posting), ...(channelsByHash.get(posting.dedupHash) ?? [])])),
-  ];
-  await deletePostingMessages(client, channelIds, drop);
 
-  const hashes = drop.map((row) => row.dedupHash);
-  await prisma.postingDelivery.deleteMany({ where: { dedupHash: { in: hashes } } });
-  await prisma.postingClaim.deleteMany({ where: { dedupHash: { in: hashes } } });
-  await prisma.posting.deleteMany({ where: { dedupHash: { in: hashes } } });
-  console.log(`Removed ${drop.length} closed or duplicate Greenhouse posting${drop.length === 1 ? "" : "s"}`);
-  return drop.length;
+  const hasLiveBoards = Boolean(adapter.liveJobIdsByBoard && adapter.liveJobIdsByBoard.size > 0);
+  const hasClosedUrls = Boolean(adapter.closedUrls && adapter.closedUrls.size > 0);
+  if (!hasLiveBoards && !hasClosedUrls) return 0;
+
+  const postings = await prisma.posting.findMany({
+    select: {
+      dedupHash: true,
+      title: true,
+      company: true,
+      url: true,
+      sourceName: true,
+      externalId: true,
+      firstSeenAt: true,
+      channelIds: true,
+    },
+  });
+
+  const drop = hasLiveBoards
+    ? atsPostingsToDrop(adapter.name, postings, adapter.liveJobIdsByBoard!)
+    : githubClosedPostingsToDrop(postings, adapter.closedUrls!);
+
+  return removePostings(client, drop, adapter.name);
 }

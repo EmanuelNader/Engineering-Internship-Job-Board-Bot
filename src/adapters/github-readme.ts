@@ -110,7 +110,26 @@ function firstApplyUrl(html: string): string | null {
 
 function cleanCellText(htmlOrText: string): string {
   const $ = cheerio.load(`<div>${htmlOrText}</div>`);
-  return $("div").text().replace(/\s+/g, " ").trim();
+  $("details").each((_, el) => {
+    const $details = $(el);
+    const $clone = $details.clone();
+    $clone.find("summary").remove();
+    if ($clone.text().replace(/[\s,]+/g, "").length > 0) {
+      $details.find("summary").remove();
+    }
+  });
+  $("br").replaceWith(", ");
+  $("p, li, div").each((_, el) => {
+    $(el).append(", ");
+  });
+  return $("div")
+    .first()
+    .text()
+    .replace(/\s+/g, " ")
+    .replace(/\s*,\s*/g, ", ")
+    .replace(/(?:,\s*){2,}/g, ", ")
+    .replace(/^,\s*|\s*,\s*$/g, "")
+    .trim();
 }
 
 function headerIndex(headers: string[], ...names: string[]): number {

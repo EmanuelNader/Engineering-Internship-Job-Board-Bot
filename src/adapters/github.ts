@@ -2,6 +2,7 @@ import type { SourceAdapter, RawPosting } from "@/lib/types";
 import { adapterConfigs } from "@/config/adapters.config";
 import { fetchHtml, collectFromTargets } from "./base";
 import { parseInternshipListings } from "./github-readme";
+import { resolveShortlinkUrl } from "@/lib/resolve-url";
 
 function parseTarget(entry: string): { repo: string; path: string } {
   const hash = entry.indexOf("#");
@@ -25,12 +26,15 @@ export function createGithubAdapter(): SourceAdapter {
     Accept: "application/vnd.github.raw",
   };
   if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  const closedUrls = new Set<string>();
 
   return {
     name: "github",
     pollIntervalSec: config.pollIntervalSec,
+    closedUrls,
     async fetchNewPostings(): Promise<RawPosting[]> {
       const maxAge = githubMaxAgeDays();
+      closedUrls.clear();
 
       return collectFromTargets(
         "github",
@@ -44,18 +48,33 @@ export function createGithubAdapter(): SourceAdapter {
             headers
           );
           const listings = parseInternshipListings(markdown);
-          return listings
+          for (const row of listings) {
+            if (row.closed && row.url) closedUrls.add(row.url);
+          }
+          const eligible = listings
             .filter((row) => !row.closed)
-            .filter((row) => row.ageDays == null || row.ageDays <= maxAge)
-            .map((row) => ({
-              title: row.title,
-              company: row.company,
-              location: row.location,
-              url: row.url,
-              externalId: `${repo}#${path}#${row.url}`,
-              publishedAt: row.publishedAt?.toISOString(),
-              raw: { repo, path, ageDays: row.ageDays },
-            }));
+            .filter((row) => row.ageDays == null || row.ageDays <= maxAge);
+          const resolved: RawPosting[] = [];
+          const concurrency = 8;
+          for (let i = 0; i < eligible.length; i += concurrency) {
+            const batch = eligible.slice(i, i + concurrency);
+            const items = await Promise.all(
+              batch.map(async (row) => {
+                const url = await resolveShortlinkUrl(row.url);
+                return {
+                  title: row.title,
+                  company: row.company,
+                  location: row.location,
+                  url,
+                  externalId: `${repo}#${path}#${url}`,
+                  publishedAt: row.publishedAt?.toISOString(),
+                  raw: { repo, path, ageDays: row.ageDays },
+                };
+              })
+            );
+            resolved.push(...items);
+          }
+          return resolved;
         },
         (entry) => entry
       );

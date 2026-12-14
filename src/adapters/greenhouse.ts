@@ -32,7 +32,7 @@ export function createGreenhouseAdapter(): SourceAdapter {
         config.companies,
         async (company) => {
           const data = await fetchJson<GreenhouseResponse>(
-            `https://boards-api.greenhouse.io/v1/boards/${company}/jobs?content=Job`
+            `https://boards-api.greenhouse.io/v1/boards/${company}/jobs`
           );
           liveJobIdsByBoard.set(company, new Set(data.jobs.map((job) => String(job.id))));
           return data.jobs.map((job) => ({

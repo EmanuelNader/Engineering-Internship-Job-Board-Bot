@@ -372,7 +372,7 @@ describe("SourcesManager", () => {
     expect(call.create.lastError).toBe("Network failure");
   });
 
-  it("start() runs all adapters immediately and sets intervals", async () => {
+  it("start() runs all adapters immediately and schedules next run after completion", async () => {
     vi.useFakeTimers();
     const adapter1: SourceAdapter = {
       name: "a1", pollIntervalSec: 10,
@@ -389,17 +389,44 @@ describe("SourcesManager", () => {
     expect(adapter1.fetchNewPostings).toHaveBeenCalledTimes(1);
     expect(adapter2.fetchNewPostings).toHaveBeenCalledTimes(1);
 
-    vi.advanceTimersByTime(10000);
+    await vi.advanceTimersByTimeAsync(10000);
     expect(adapter1.fetchNewPostings).toHaveBeenCalledTimes(2);
+    expect(adapter2.fetchNewPostings).toHaveBeenCalledTimes(1);
 
-    vi.advanceTimersByTime(10000);
+    await vi.advanceTimersByTimeAsync(10000);
     expect(adapter2.fetchNewPostings).toHaveBeenCalledTimes(2);
 
     manager.stop();
     vi.useRealTimers();
   });
 
-  it("stop() clears all intervals", async () => {
+  it("does not overlap runs when an adapter takes longer than pollIntervalSec", async () => {
+    vi.useFakeTimers();
+    let resolveSlow!: (v: never[]) => void;
+    const slowAdapter: SourceAdapter = {
+      name: "slow",
+      pollIntervalSec: 5,
+      fetchNewPostings: vi.fn().mockImplementation(
+        () => new Promise((resolve) => { resolveSlow = resolve; })
+      ),
+    };
+
+    const manager = new SourcesManager([slowAdapter], onNewPosting, onError);
+    manager.start();
+    expect(slowAdapter.fetchNewPostings).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(slowAdapter.fetchNewPostings).toHaveBeenCalledTimes(1);
+
+    resolveSlow([]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(slowAdapter.fetchNewPostings).toHaveBeenCalledTimes(2);
+
+    manager.stop();
+    vi.useRealTimers();
+  });
+
+  it("stop() clears all timers", async () => {
     vi.useFakeTimers();
     const adapter = { name: "a", pollIntervalSec: 10, fetchNewPostings: vi.fn().mockResolvedValue([]) };
 
@@ -409,7 +436,7 @@ describe("SourcesManager", () => {
     expect(adapter.fetchNewPostings).toHaveBeenCalledTimes(1);
 
     manager.stop();
-    vi.advanceTimersByTime(10000);
+    await vi.advanceTimersByTimeAsync(10000);
     expect(adapter.fetchNewPostings).toHaveBeenCalledTimes(1);
 
     vi.useRealTimers();

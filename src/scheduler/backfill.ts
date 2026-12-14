@@ -5,6 +5,7 @@ import { sameJobAlreadyStored } from "@/lib/same-job";
 import { filterEnabledRoleFamilies } from "@/config/roles.config";
 import { isFreshForDiscord, sortNewestFirst, startOfUtcDay } from "@/lib/freshness";
 import { resolveAtsPublishedAt } from "@/lib/ats-published-at";
+import { trimRawMetadata } from "./index";
 
 export interface BackfillOptions {
   limitPerSource: number;
@@ -90,7 +91,7 @@ export async function runBackfill(
             roleTitles: JSON.stringify(roleTitles),
             url: raw.url,
             publishedAt,
-            raw: raw.raw ? JSON.stringify(raw.raw) : null,
+            raw: trimRawMetadata(raw.raw),
             postedAt: fresh ? null : new Date(),
             titleKey,
           },

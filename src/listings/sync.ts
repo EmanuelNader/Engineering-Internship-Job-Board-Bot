@@ -7,7 +7,7 @@ import {
   type DeliveredPosting,
 } from "./render";
 
-const DEFAULT_DEBOUNCE_MS = 20_000;
+const DEFAULT_DEBOUNCE_MS = 900_000;
 const COMMIT_MESSAGE = "Update internship listings";
 
 export interface ListingsSyncConfig {

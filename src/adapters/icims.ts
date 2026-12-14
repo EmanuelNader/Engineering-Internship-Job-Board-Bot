@@ -60,16 +60,20 @@ export function createIcimsAdapter(): SourceAdapter {
   const config = adapterConfigs.find((c) => c.name === "icims");
   if (!config) throw new Error("iCIMS config not found");
   const boards = config.icimsBoards ?? [];
+  const liveJobIdsByBoard = new Map<string, Set<string>>();
 
   return {
     name: "icims",
     pollIntervalSec: config.pollIntervalSec,
+    liveJobIdsByBoard,
     async fetchNewPostings(): Promise<RawPosting[]> {
+      liveJobIdsByBoard.clear();
       return collectFromTargets(
         "icims",
         boards,
         async (board) => {
           const byId = new Map<string, RawPosting>();
+          let truncated = false;
 
           for (const searchText of SEARCHES) {
             for (let page = 0; page < MAX_PAGES; page++) {
@@ -87,9 +91,13 @@ export function createIcimsAdapter(): SourceAdapter {
                 }
               }
               if (added === 0) break;
+              if (page === MAX_PAGES - 1) truncated = true;
             }
           }
 
+          if (!truncated) {
+            liveJobIdsByBoard.set(board.name, new Set(byId.keys()));
+          }
           return [...byId.values()];
         },
         (board) => board.name

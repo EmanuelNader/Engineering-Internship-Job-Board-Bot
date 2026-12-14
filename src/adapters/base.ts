@@ -14,11 +14,33 @@ interface JsonOptions {
   body?: string;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  retries?: number;
+  retryDelayMs?: number;
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_RETRIES = 2;
+const DEFAULT_RETRY_DELAY_MS = process.env.VITEST ? 1 : 250;
+const DEFAULT_CONCURRENCY = 6;
 
-function requestJson(url: string, opts?: JsonOptions): Promise<string> {
+class HttpStatusError extends Error {
+  constructor(public readonly statusCode: number, statusMessage?: string) {
+    super(`HTTP ${statusCode}: ${statusMessage}`);
+    this.name = "HttpStatusError";
+  }
+}
+
+function isTransientError(err: unknown): boolean {
+  if (err instanceof HttpStatusError) {
+    return err.statusCode === 429 || (err.statusCode >= 500 && err.statusCode < 600);
+  }
+  if (err instanceof Error && /timed out/i.test(err.message)) {
+    return true;
+  }
+  return false;
+}
+
+function requestOnce(url: string, opts?: JsonOptions): Promise<string> {
   return new Promise((resolve, reject) => {
     const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const isHttps = url.startsWith("https:");
@@ -45,7 +67,7 @@ function requestJson(url: string, opts?: JsonOptions): Promise<string> {
       (res) => {
         let body = "";
         if (res.statusCode && (res.statusCode < 200 || res.statusCode >= 300)) {
-          finish(new Error(`HTTP ${res.statusCode}: ${res.statusMessage}`));
+          finish(new HttpStatusError(res.statusCode, res.statusMessage));
           res.resume();
           return;
         }
@@ -65,6 +87,24 @@ function requestJson(url: string, opts?: JsonOptions): Promise<string> {
   });
 }
 
+async function requestJson(url: string, opts?: JsonOptions): Promise<string> {
+  const retries = opts?.retries ?? DEFAULT_RETRIES;
+  const baseDelay = opts?.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
+  let attempt = 0;
+  while (true) {
+    try {
+      return await requestOnce(url, opts);
+    } catch (err) {
+      if (attempt >= retries || !isTransientError(err)) {
+        throw err;
+      }
+      const delay = baseDelay * 2 ** attempt;
+      attempt++;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
 export async function fetchJson<T>(url: string, opts?: JsonOptions): Promise<T> {
   const body = await requestJson(url, opts);
   return JSON.parse(body) as T;
@@ -74,28 +114,41 @@ export async function fetchHtml(url: string, headers?: Record<string, string>): 
   return requestJson(url, { headers });
 }
 
-/** Fetch each target independently so one HTTP failure does not abort the rest. */
+/** Fetch targets with bounded concurrency so one HTTP failure does not abort the rest. */
 export async function collectFromTargets<T, R>(
   source: SourceName,
   items: T[],
   fetchOne: (item: T) => Promise<R[]>,
-  label: (item: T) => string
+  label: (item: T) => string,
+  concurrency = DEFAULT_CONCURRENCY
 ): Promise<R[]> {
-  const out: R[] = [];
+  if (items.length === 0) return [];
+  const results: R[][] = new Array(items.length);
   const failures: string[] = [];
-  for (const item of items) {
-    try {
-      out.push(...(await fetchOne(item)));
-    } catch (err) {
-      const message = (err as Error).message;
-      failures.push(label(item));
-      console.error(`[${source}] Failed fetching ${label(item)}: ${message}`);
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+
+  async function worker(): Promise<void> {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++;
+      const item = items[idx];
+      try {
+        results[idx] = await fetchOne(item);
+      } catch (err) {
+        const message = (err as Error).message;
+        failures.push(label(item));
+        results[idx] = [];
+        console.error(`[${source}] Failed fetching ${label(item)}: ${message}`);
+      }
     }
   }
-  if (items.length > 0 && failures.length === items.length) {
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+  if (failures.length === items.length) {
     throw new AdapterError(source, `Failed fetching all targets (${failures.join(", ")})`);
   }
-  return out;
+  return results.flat();
 }
 
 export function normalizeTitle(title: string): string {

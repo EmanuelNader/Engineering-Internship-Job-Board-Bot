@@ -33,6 +33,7 @@ describe("validateEnv", () => {
     delete process.env.GITHUB_MAX_AGE_DAYS;
     delete process.env.LISTINGS_REPO;
     delete process.env.LISTINGS_BRANCH;
+    delete process.env.LISTINGS_SYNC_DEBOUNCE_SEC;
 
     const env = validateEnv();
     expect(env.BACKFILL).toBe(false);
@@ -42,6 +43,17 @@ describe("validateEnv", () => {
     expect(env.INITIAL_LOOKBACK_DAYS).toBe(7);
     expect(env.LISTINGS_REPO).toBeUndefined();
     expect(env.LISTINGS_BRANCH).toBe("main");
+    expect(env.LISTINGS_SYNC_DEBOUNCE_SEC).toBe(900);
+  });
+
+  it("parses LISTINGS_SYNC_DEBOUNCE_SEC and rejects invalid values", () => {
+    process.env.DISCORD_TOKEN = "tok";
+    process.env.DATABASE_URL = "file:./dev.db";
+    process.env.LISTINGS_SYNC_DEBOUNCE_SEC = "120";
+    expect(validateEnv().LISTINGS_SYNC_DEBOUNCE_SEC).toBe(120);
+
+    process.env.LISTINGS_SYNC_DEBOUNCE_SEC = "0";
+    expect(() => validateEnv()).toThrow(/LISTINGS_SYNC_DEBOUNCE_SEC/);
   });
 
   it("throws when INITIAL_LOOKBACK_DAYS is negative", () => {
