@@ -76,6 +76,7 @@ export function createIcimsAdapter(): SourceAdapter {
           let truncated = false;
 
           for (const searchText of SEARCHES) {
+            const seenInSearch = new Set<string>();
             for (let page = 0; page < MAX_PAGES; page++) {
               const url =
                 `https://${board.host}/jobs/search?ss=1&searchKeyword=${encodeURIComponent(searchText)}` +
@@ -83,14 +84,18 @@ export function createIcimsAdapter(): SourceAdapter {
               const html = await fetchHtml(url);
               const parsed = parseIcimsSearchHtml(html, board.name, board.host);
               if (parsed.length === 0) break;
-              let added = 0;
+              let addedToSearch = 0;
               for (const posting of parsed) {
-                if (posting.externalId && !byId.has(posting.externalId)) {
+                if (!posting.externalId) continue;
+                if (!seenInSearch.has(posting.externalId)) {
+                  seenInSearch.add(posting.externalId);
+                  addedToSearch++;
+                }
+                if (!byId.has(posting.externalId)) {
                   byId.set(posting.externalId, posting);
-                  added++;
                 }
               }
-              if (added === 0) break;
+              if (addedToSearch === 0) break;
               if (page === MAX_PAGES - 1) truncated = true;
             }
           }
