@@ -161,37 +161,40 @@ export class SourcesManager {
       lastError = (err as Error).message;
       this.onError(adapter.name, err as Error);
     } finally {
-      await prisma.source.upsert({
-        where: { name: adapter.name },
-        create: {
-          name: adapter.name,
-          lastRunAt: new Date(),
-          ingestedCount: ingested,
-          droppedNonIntern,
-          droppedUnclassified,
-          droppedNonUS,
-          droppedDuplicate,
-          lastError,
-          pollIntervalSec: adapter.pollIntervalSec,
-        },
-        update: {
-          lastRunAt: new Date(),
-          ingestedCount: { increment: ingested },
-          droppedNonIntern: { increment: droppedNonIntern },
-          droppedUnclassified: { increment: droppedUnclassified },
-          droppedNonUS: { increment: droppedNonUS },
-          droppedDuplicate: { increment: droppedDuplicate },
-          lastError,
-        },
-      });
-      if (!lastError && this.afterAdapter) {
-        try {
-          await this.afterAdapter(adapter);
-        } catch (err) {
-          console.error(`[${adapter.name}] cleanup failed:`, (err as Error).message);
+      try {
+        await prisma.source.upsert({
+          where: { name: adapter.name },
+          create: {
+            name: adapter.name,
+            lastRunAt: new Date(),
+            ingestedCount: ingested,
+            droppedNonIntern,
+            droppedUnclassified,
+            droppedNonUS,
+            droppedDuplicate,
+            lastError,
+            pollIntervalSec: adapter.pollIntervalSec,
+          },
+          update: {
+            lastRunAt: new Date(),
+            ingestedCount: { increment: ingested },
+            droppedNonIntern: { increment: droppedNonIntern },
+            droppedUnclassified: { increment: droppedUnclassified },
+            droppedNonUS: { increment: droppedNonUS },
+            droppedDuplicate: { increment: droppedDuplicate },
+            lastError,
+          },
+        });
+        if (!lastError && this.afterAdapter) {
+          try {
+            await this.afterAdapter(adapter);
+          } catch (err) {
+            console.error(`[${adapter.name}] cleanup failed:`, (err as Error).message);
+          }
         }
+      } finally {
+        this.inFlight.delete(adapter.name);
       }
-      this.inFlight.delete(adapter.name);
     }
   }
 }

@@ -107,8 +107,7 @@ export function createListingsSync(config: ListingsSyncConfig): ListingsSync {
 
   return {
     schedule() {
-      if (!enabled || stopped) return;
-      if (timer) clearTimeout(timer);
+      if (!enabled || stopped || timer) return;
       timer = setTimeout(() => {
         timer = null;
         void flush();
