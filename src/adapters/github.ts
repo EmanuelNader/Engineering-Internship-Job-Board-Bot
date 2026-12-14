@@ -2,7 +2,7 @@ import type { SourceAdapter, RawPosting } from "@/lib/types";
 import { adapterConfigs } from "@/config/adapters.config";
 import { fetchHtml, collectFromTargets } from "./base";
 import { parseInternshipListings } from "./github-readme";
-import { resolveShortlinkUrl } from "@/lib/resolve-url";
+import { getCachedResolvedUrl, resolveShortlinkUrl } from "@/lib/resolve-url";
 
 function parseTarget(entry: string): { repo: string; path: string } {
   const hash = entry.indexOf("#");
@@ -49,7 +49,11 @@ export function createGithubAdapter(): SourceAdapter {
           );
           const listings = parseInternshipListings(markdown);
           for (const row of listings) {
-            if (row.closed && row.url) closedUrls.add(row.url);
+            if (row.closed && row.url) {
+              closedUrls.add(row.url);
+              const cachedResolved = getCachedResolvedUrl(row.url);
+              if (cachedResolved) closedUrls.add(cachedResolved);
+            }
           }
           const eligible = listings
             .filter((row) => !row.closed)
@@ -66,7 +70,7 @@ export function createGithubAdapter(): SourceAdapter {
                   company: row.company,
                   location: row.location,
                   url,
-                  externalId: `${repo}#${path}#${url}`,
+                  externalId: `${repo}#${path}#${row.url}`,
                   publishedAt: row.publishedAt?.toISOString(),
                   raw: { repo, path, ageDays: row.ageDays },
                 };

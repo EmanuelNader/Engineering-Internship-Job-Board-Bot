@@ -185,6 +185,15 @@ export function atsPostingsToDrop(
   return drop;
 }
 
+function githubOriginalUrlFromExternalId(externalId?: string): string | null {
+  if (!externalId) return null;
+  const first = externalId.indexOf("#");
+  if (first === -1) return null;
+  const second = externalId.indexOf("#", first + 1);
+  if (second === -1) return null;
+  return externalId.slice(second + 1) || null;
+}
+
 /** GitHub README postings whose URL (or canonical ATS key) was marked closed (🔒/🚫). */
 export function githubClosedPostingsToDrop(
   postings: RetirePostingRow[],
@@ -198,6 +207,8 @@ export function githubClosedPostingsToDrop(
   }
   return postings.filter((posting) => {
     if (closedUrls.has(posting.url)) return true;
+    const origUrl = githubOriginalUrlFromExternalId(posting.externalId);
+    if (origUrl && closedUrls.has(origUrl)) return true;
     const key = canonicalAtsJobKey(posting.url);
     return Boolean(key && closedKeys.has(key));
   });

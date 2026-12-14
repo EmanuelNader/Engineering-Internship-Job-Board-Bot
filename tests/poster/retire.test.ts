@@ -185,4 +185,17 @@ describe("githubClosedPostingsToDrop", () => {
     const drop = githubClosedPostingsToDrop([matchedByAts, matchedExact, stillOpen], closedUrls);
     expect(drop.map((p) => p.dedupHash)).toEqual(["by-ats", "exact"]);
   });
+
+  it("retires a resolved shortlink listing when the original shortlink is marked closed", () => {
+    const closedUrls = new Set(["https://go.vansh.nyc/1JE?s=y"]);
+    const resolvedShortlink = row({
+      dedupHash: "shortlink-resolved",
+      sourceName: "github",
+      externalId: "vanshb03/Summer2027-Internships#README.md#https://go.vansh.nyc/1JE?s=y",
+      url: "https://jobs.ashbyhq.com/coderabbit/c30ab34a-98f3-4c41-b4ba-179bdbab32c9",
+    });
+
+    const drop = githubClosedPostingsToDrop([resolvedShortlink], closedUrls);
+    expect(drop.map((p) => p.dedupHash)).toEqual(["shortlink-resolved"]);
+  });
 });
