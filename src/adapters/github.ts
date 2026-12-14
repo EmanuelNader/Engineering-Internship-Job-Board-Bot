@@ -3,6 +3,7 @@ import { adapterConfigs } from "@/config/adapters.config";
 import { fetchHtml, collectFromTargets } from "./base";
 import { parseInternshipListings } from "./github-readme";
 import { getCachedResolvedUrl, resolveShortlinkUrl } from "@/lib/resolve-url";
+import { canonicalAtsJobKey } from "@/lib/normalize";
 
 function parseTarget(entry: string): { repo: string; path: string } {
   const hash = entry.indexOf("#");
@@ -35,8 +36,10 @@ export function createGithubAdapter(): SourceAdapter {
     async fetchNewPostings(): Promise<RawPosting[]> {
       const maxAge = githubMaxAgeDays();
       closedUrls.clear();
+      const openUrls = new Set<string>();
+      const openAtsKeys = new Set<string>();
 
-      return collectFromTargets(
+      const postings = await collectFromTargets(
         "github",
         config.companies,
         async (entry) => {
@@ -49,10 +52,15 @@ export function createGithubAdapter(): SourceAdapter {
           );
           const listings = parseInternshipListings(markdown);
           for (const row of listings) {
-            if (row.closed && row.url) {
+            if (!row.url) continue;
+            if (row.closed) {
               closedUrls.add(row.url);
               const cachedResolved = getCachedResolvedUrl(row.url);
               if (cachedResolved) closedUrls.add(cachedResolved);
+            } else {
+              openUrls.add(row.url);
+              const key = canonicalAtsJobKey(row.url);
+              if (key) openAtsKeys.add(key);
             }
           }
           const eligible = listings
@@ -65,6 +73,9 @@ export function createGithubAdapter(): SourceAdapter {
             const items = await Promise.all(
               batch.map(async (row) => {
                 const url = await resolveShortlinkUrl(row.url);
+                openUrls.add(url);
+                const key = canonicalAtsJobKey(url);
+                if (key) openAtsKeys.add(key);
                 return {
                   title: row.title,
                   company: row.company,
@@ -82,6 +93,14 @@ export function createGithubAdapter(): SourceAdapter {
         },
         (entry) => entry
       );
+
+      for (const closed of [...closedUrls]) {
+        const key = canonicalAtsJobKey(closed);
+        if (openUrls.has(closed) || (key && openAtsKeys.has(key))) {
+          closedUrls.delete(closed);
+        }
+      }
+      return postings;
     },
   };
 }

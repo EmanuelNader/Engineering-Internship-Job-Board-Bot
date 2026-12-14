@@ -206,6 +206,7 @@ export function githubClosedPostingsToDrop(
     if (key) closedKeys.add(key);
   }
   return postings.filter((posting) => {
+    if (posting.sourceName !== "github") return false;
     if (closedUrls.has(posting.url)) return true;
     const origUrl = githubOriginalUrlFromExternalId(posting.externalId);
     if (origUrl && closedUrls.has(origUrl)) return true;

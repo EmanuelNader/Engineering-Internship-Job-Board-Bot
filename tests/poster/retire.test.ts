@@ -198,4 +198,15 @@ describe("githubClosedPostingsToDrop", () => {
     const drop = githubClosedPostingsToDrop([resolvedShortlink], closedUrls);
     expect(drop.map((p) => p.dedupHash)).toEqual(["shortlink-resolved"]);
   });
+
+  it("does not retire postings sourced directly from an employer ATS", () => {
+    const closedUrls = new Set(["https://jobs.ashbyhq.com/snowflake/11111111-2222-3333-4444-555555555555"]);
+    const atsPosting = row({
+      dedupHash: "ats-owned",
+      sourceName: "ashby",
+      url: "https://jobs.ashbyhq.com/snowflake/11111111-2222-3333-4444-555555555555",
+    });
+
+    expect(githubClosedPostingsToDrop([atsPosting], closedUrls)).toEqual([]);
+  });
 });
