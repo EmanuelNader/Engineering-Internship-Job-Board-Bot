@@ -1,5 +1,6 @@
 import { request as httpsRequest } from "node:https";
 import { request as httpRequest } from "node:http";
+import { isIP } from "node:net";
 
 const SHORTLINK_HOSTS = new Set([
   "go.vansh.nyc",
@@ -30,12 +31,61 @@ export function clearResolveUrlCache(): void {
   cache.clear();
 }
 
+export function getCachedResolvedUrl(url: string): string | undefined {
+  const cached = cache.get(url);
+  if (cached && cached.expiresAt > Date.now()) return cached.resolved;
+  return undefined;
+}
+
 export function isShortlinkUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
-    return SHORTLINK_HOSTS.has(parsed.hostname.toLowerCase());
+    return (
+      (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+      SHORTLINK_HOSTS.has(parsed.hostname.toLowerCase())
+    );
   } catch {
     return false;
+  }
+}
+
+function isPrivateIp(host: string): boolean {
+  const ip = host.replace(/^\[|\]$/g, "").toLowerCase();
+  const family = isIP(ip);
+  if (family === 4) {
+    const [a, b] = ip.split(".").map(Number);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    );
+  }
+  if (family === 6) {
+    if (ip === "::" || ip === "::1") return true;
+    if (ip.startsWith("fc") || ip.startsWith("fd")) return true;
+    if (/^fe[89ab]/.test(ip)) return true;
+    if (ip.startsWith("::ffff:")) {
+      return isPrivateIp(ip.slice(7));
+    }
+  }
+  return false;
+}
+
+export function isBlockedRedirectTarget(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return true;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+      return true;
+    }
+    return isPrivateIp(host);
+  } catch {
+    return true;
   }
 }
 
@@ -116,12 +166,17 @@ export async function resolveShortlinkUrl(url: string, opts?: ResolveUrlOptions)
   let current = url;
   try {
     for (let hop = 0; hop < maxRedirects; hop++) {
+      if (!isShortlinkUrl(current)) break;
       let res = await probeRedirect(current, "HEAD", timeoutMs);
       if (res.statusCode === 405 || res.statusCode === 403 || res.statusCode === 501) {
         res = await probeRedirect(current, "GET", timeoutMs);
       }
       if (res.statusCode >= 300 && res.statusCode < 400 && res.location) {
-        current = new URL(res.location, current).toString();
+        const next = new URL(res.location, current).toString();
+        if (isBlockedRedirectTarget(next)) {
+          return url;
+        }
+        current = next;
         continue;
       }
       break;

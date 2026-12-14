@@ -64,4 +64,16 @@ describe("resolveShortlinkUrl", () => {
     const resolved = await resolveShortlinkUrl("https://go.vansh.nyc/broken");
     expect(resolved).toBe("https://go.vansh.nyc/broken");
   });
+
+  it("blocks redirects to private/loopback/metadata hosts and never probes non-shortlink targets", async () => {
+    nock("https://go.vansh.nyc")
+      .head("/ssrf-meta")
+      .reply(302, "", { Location: "http://169.254.169.254/latest/meta-data/" });
+    nock("https://go.vansh.nyc")
+      .head("/ssrf-local")
+      .reply(302, "", { Location: "http://127.0.0.1:8080/admin" });
+
+    expect(await resolveShortlinkUrl("https://go.vansh.nyc/ssrf-meta")).toBe("https://go.vansh.nyc/ssrf-meta");
+    expect(await resolveShortlinkUrl("https://go.vansh.nyc/ssrf-local")).toBe("https://go.vansh.nyc/ssrf-local");
+  });
 });
