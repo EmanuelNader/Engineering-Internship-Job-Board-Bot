@@ -224,16 +224,20 @@ function storedChannelIds(posting: RetirePostingRow): string[] {
   }
 }
 
+function normTitle(title: string | null | undefined): string {
+  return (title ?? "").replace(/\s+/g, " ").trim();
+}
+
 function embedMatches(
   embed: { title?: string | null; url?: string | null },
   posting: RetirePostingRow
 ): boolean {
   if (embed.url && embed.url === posting.url) {
-    return !embed.title || embed.title === posting.title;
+    return !embed.title || normTitle(embed.title) === normTitle(posting.title);
   }
   const postingKey = canonicalAtsJobKey(posting.url);
   if (postingKey && embed.url && canonicalAtsJobKey(embed.url) === postingKey) {
-    return !embed.title || embed.title === posting.title;
+    return !embed.title || normTitle(embed.title) === normTitle(posting.title);
   }
   return false;
 }
@@ -277,12 +281,13 @@ async function deletePostingMessages(
   client: Client,
   channelIds: string[],
   postings: RetirePostingRow[],
-  keepers: RetirePostingRow[] = []
+  keepersByChannel: ReadonlyMap<string, RetirePostingRow[]>
 ): Promise<void> {
   for (const channelId of channelIds) {
     try {
       const fetched = await client.channels.fetch(channelId);
       if (!fetched?.isTextBased() || !("messages" in fetched)) continue;
+      const keepers = keepersByChannel.get(channelId) ?? [];
       const removed = await deleteMatchesInChannel(client, fetched as TextChannel, postings, keepers);
       if (removed > 0) console.log(`Deleted ${removed} closed or duplicate job message(s) in ${channelId}`);
     } catch (err) {
@@ -317,7 +322,38 @@ async function removePostings(
       drop.flatMap((posting) => [...storedChannelIds(posting), ...(channelsByHash.get(posting.dedupHash) ?? [])])
     ),
   ];
-  await deletePostingMessages(client, channelIds, drop, keepers);
+
+  const keepersByChannel = new Map<string, RetirePostingRow[]>();
+  if (channelIds.length > 0 && keepers.length > 0) {
+    const keeperByHash = new Map(keepers.map((k) => [k.dedupHash, k]));
+    const keeperDeliveries = await prisma.postingDelivery.findMany({
+      where: {
+        dedupHash: { in: keepers.map((k) => k.dedupHash) },
+        channelId: { in: channelIds },
+      },
+      select: { dedupHash: true, channelId: true },
+    });
+    const added = new Set<string>();
+    const addKeeper = (channelId: string, keeper: RetirePostingRow) => {
+      const key = `${channelId}:${keeper.dedupHash}`;
+      if (added.has(key)) return;
+      added.add(key);
+      const list = keepersByChannel.get(channelId) ?? [];
+      list.push(keeper);
+      keepersByChannel.set(channelId, list);
+    };
+    for (const del of keeperDeliveries) {
+      const keeper = keeperByHash.get(del.dedupHash);
+      if (keeper) addKeeper(del.channelId, keeper);
+    }
+    for (const keeper of keepers) {
+      for (const ch of storedChannelIds(keeper)) {
+        if (channelIds.includes(ch)) addKeeper(ch, keeper);
+      }
+    }
+  }
+
+  await deletePostingMessages(client, channelIds, drop, keepersByChannel);
 
   const hashes = drop.map((row) => row.dedupHash);
   await prisma.postingDelivery.deleteMany({ where: { dedupHash: { in: hashes } } });
