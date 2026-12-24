@@ -82,6 +82,13 @@ describe("detectLevel", () => {
     });
   });
 
+  it("recognizes plural program titles without matching longer words", () => {
+    expect(detectLevel("Software Engineering Internships")).toBe("internship");
+    expect(detectLevel("Research Fellowships")).toBe("fellowship");
+    expect(detectLevel("Summer 2027 Research Fellowships")).toBe("fellowship");
+    expect(detectLevel("InternshipSupport Analyst")).toBeNull();
+  });
+
   describe("fellowship detection", () => {
     it("detects 'fellowship' in title", () => {
       expect(detectLevel("Research Fellowship")).toBe("fellowship");
